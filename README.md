@@ -11,7 +11,7 @@ This release supports **Alliance Auth 5.x**. Use the Python version required by 
 1. Activate the existing Auth virtual environment and change to the directory containing `manage.py`. Install the wheel from GitHub Releases.
 
    ```sh
-   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.1/aa_discord_nextgen-0.2.1-py3-none-any.whl'
+   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.3.0/aa_discord_nextgen-0.3.0-py3-none-any.whl'
    ```
 
 2. Keep the built-in Discord app enabled and append the add-on in your Auth project's `settings/local.py`.
@@ -32,7 +32,7 @@ This release supports **Alliance Auth 5.x**. Use the Python version required by 
 1. Use the Alliance Auth custom image build and add this line to `conf/requirements.txt`.
 
    ```text
-   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.1/aa_discord_nextgen-0.2.1-py3-none-any.whl
+   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.3.0/aa_discord_nextgen-0.3.0-py3-none-any.whl
    ```
 
 2. Append `INSTALLED_APPS += ["aa_discord_nextgen"]` in the mounted Auth settings file, typically `conf/local.py`.
@@ -84,6 +84,15 @@ allianceauth_worker_discord:
 Keep the other workers subscribed to their existing general-purpose queues and exclude `aa_discord` from those workers. Alliance Auth's shared service validation tasks continue to run on their configured queues because they also update other services.
 
 ## Set up the roles
+
+If you are moving from the built-in role sync, you can import existing roles from the configured Discord server. Run the preview and then the import from the directory containing `manage.py`.
+
+```sh
+python manage.py import_discord_role_mappings --dry-run
+python manage.py import_discord_role_mappings
+```
+
+In Docker, use `auth import_discord_role_mappings` inside the Auth container. The import uses the built-in service's case-sensitive name matching, including its 100-character role-name limit. When an Auth group and a state share a matching role name, membership in either grants the role. The command keeps existing mappings and skips reserved names, Discord-managed roles, and duplicate Discord names. It reads Discord's role catalog once and saves mappings in Auth. Run reconciliation from the admin after reviewing the imported choices.
 
 1. In Django admin, open **Discord Role Sync → Discord roles** and add a mapping for each role Auth should manage. Paste the role ID from Discord and select the Auth groups and states that grant it. Membership in **any** selected group or state grants the role. The bot needs **Manage Roles**, and each mapped role must be below the bot's highest role.
 2. Review existing Discord assignments before reconciling. Roles outside the mappings keep their current assignments, including any roles the built-in service granted before installation.
