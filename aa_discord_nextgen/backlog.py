@@ -1,13 +1,27 @@
+from datetime import timedelta
+from random import uniform
+
 from django.db import router, transaction
 from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 
+from allianceauth.services.modules.discord.app_settings import (
+    DISCORD_TASKS_MAX_RETRIES,
+    DISCORD_TASKS_RETRY_PAUSE,
+)
 from allianceauth.services.modules.discord.models import DiscordUser
 
 from .models import PendingRoleSync, Reconciliation, SyncPriority, SyncRoute
 
 RECONCILIATION_ID = 1
 DISCORD_QUEUE = "aa_discord"
+
+
+def retry_delay(attempts):
+    if attempts >= DISCORD_TASKS_MAX_RETRIES:
+        return None
+    delay = min(900, max(1, DISCORD_TASKS_RETRY_PAUSE) * 2**attempts)
+    return timedelta(seconds=delay + uniform(0, delay / 4))
 
 
 def dispatch_priority():

@@ -1,6 +1,8 @@
 from datetime import datetime, timezone as datetime_timezone
 
+from django import forms
 from django.contrib import admin, messages
+from django.db import router
 from django.db.models import Case, DateTimeField, Value, When
 from django.db.models.functions import Greatest
 from django.utils import timezone
@@ -10,12 +12,59 @@ from .models import DiscordRole, PendingRoleSync, SyncPriority, SyncRoute
 from .transport import RouteLimits
 
 
+class DiscordRoleForm(forms.ModelForm):
+    class Meta:
+        model = DiscordRole
+        fields = "__all__"
+
+    def clean_role_id(self):
+        role_id = self.cleaned_data["role_id"]
+        if self.instance.role_id and not role_id:
+            raise forms.ValidationError(
+                "Enter a role ID or add a new mapping to create a role."
+            )
+        return role_id
+
+
 @admin.register(DiscordRole)
 class DiscordRoleAdmin(admin.ModelAdmin):
-    list_display = ("name", "role_id")
+    form = DiscordRoleForm
+    list_display = ("name", "role_id", "role_creation_status")
     search_fields = ("name", "role_id")
     filter_horizontal = ("groups", "states")
-    actions = ("reconcile_roles",)
+    actions = ("reconcile_roles", "retry_role_creation")
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is None:
+            return ()
+        if obj.role_id is None and (not obj.creation_failed or obj.draft_role_id):
+            return ("role_creation_status", "role_id")
+        return ("role_creation_status",)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        using = router.db_for_write(DiscordRole, instance=obj)
+        if obj.role_id is None:
+            # Preserve a role ID saved by the worker while this form was open.
+            obj.role_id = (
+                DiscordRole.objects.using(using)
+                .select_for_update()
+                .values_list("role_id", flat=True)
+                .get(pk=obj.pk)
+            )
+        obj.save(using=using, update_fields=["name", "role_id"])
+
+    @admin.display(description="Role status")
+    def role_creation_status(self, obj):
+        if obj.role_id:
+            return "Ready"
+        if obj.creation_failed:
+            return f"Failed. {obj.creation_error}"
+        if obj.draft_role_id:
+            return "Naming Discord role"
+        return "Queued for creation"
 
     @admin.action(
         description="Reconcile all mapped roles for linked users",
@@ -25,6 +74,20 @@ class DiscordRoleAdmin(admin.ModelAdmin):
         request_reconciliation()
         self.message_user(
             request, "Discord role reconciliation queued.", messages.SUCCESS
+        )
+
+    @admin.action(
+        description="Retry failed Discord role creation", permissions=["change"]
+    )
+    def retry_role_creation(self, request, queryset):
+        updated = queryset.filter(role_id__isnull=True, creation_failed=True).update(
+            creation_failed=False,
+            creation_error="",
+            creation_attempts=0,
+            creation_ready_at=timezone.now(),
+        )
+        self.message_user(
+            request, f"Queued {updated} Discord roles for creation.", messages.SUCCESS
         )
 
 

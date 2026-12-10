@@ -1,6 +1,4 @@
 import logging
-from datetime import timedelta
-from random import uniform
 from time import time
 
 from django.db import router, transaction
@@ -11,16 +9,30 @@ from requests.exceptions import (
     Timeout,
 )
 
-from allianceauth.services.modules.discord.app_settings import (
-    DISCORD_GUILD_ID,
-    DISCORD_TASKS_MAX_RETRIES,
-    DISCORD_TASKS_RETRY_PAUSE,
-)
+from allianceauth.services.modules.discord.app_settings import DISCORD_GUILD_ID
 from allianceauth.services.modules.discord.discord_client import DiscordApiBackoff
 
-from .backlog import RECONCILIATION_ID, admit_reconciliation, dispatch_priority
-from .models import PendingRoleSync, Reconciliation, SyncRoute
+from .backlog import (
+    RECONCILIATION_ID,
+    admit_reconciliation,
+    dispatch_priority,
+    retry_delay,
+)
+from .models import (
+    CreationRoute,
+    DiscordRole,
+    PendingRoleSync,
+    Reconciliation,
+    SyncPriority,
+    SyncRoute,
+)
 from .policy import has_conflicting_link, member_policy
+from .role_creation import (
+    advance_role_creation,
+    claim_creation,
+    release_creation_claim,
+    select_role_creation,
+)
 from .sync import RoleUpdateFailed
 
 logger = logging.getLogger(__name__)
@@ -78,12 +90,10 @@ def fail(job, error, role_id):
 
 
 def defer_transient(job):
-    if job.attempts >= DISCORD_TASKS_MAX_RETRIES:
+    delay = retry_delay(job.attempts)
+    if delay is None:
         return False
-    attempt = job.attempts
-    min_delay = min(900, max(1, DISCORD_TASKS_RETRY_PAUSE) * 2**attempt)
-    delay = min_delay + uniform(0, min_delay / 4)
-    job.ready_at = timezone.now() + timedelta(seconds=delay)
+    job.ready_at = timezone.now() + delay
     job.attempts += 1
     job.save(update_fields=["ready_at", "attempts"])
     return True
@@ -160,20 +170,67 @@ def advance_job(client, job, using):
     save_next_step(job, managed, desired)
 
 
+def lock_dispatcher(using):
+    state, _ = (
+        Reconciliation.objects.using(using)
+        .select_for_update()
+        .get_or_create(pk=RECONCILIATION_ID)
+    )
+    return state
+
+
+def submit_claimed_creation(client, using, claim):
+    mapping_id, ready_at = claim
+    with transaction.atomic(using=using, durable=True):
+        lock_dispatcher(using)
+        mapping = (
+            DiscordRole.objects.using(using)
+            .select_for_update()
+            .filter(
+                pk=mapping_id,
+                role_id__isnull=True,
+                creation_probe_required=True,
+                creation_ready_at=ready_at,
+            )
+            .first()
+        )
+        if mapping is None:
+            return
+        if client.limits.cooldown(CreationRoute.CREATE) > time():
+            release_creation_claim(mapping)
+        else:
+            advance_role_creation(client, mapping, send_create=True)
+
+
 def dispatch_one(client, window):
     using = router.db_for_write(Reconciliation)
-    with transaction.atomic(using=using):
-        state, _ = (
-            Reconciliation.objects.using(using)
-            .select_for_update()
-            .get_or_create(pk=RECONCILIATION_ID)
-        )
+    with transaction.atomic(using=using, durable=True):
+        state = lock_dispatcher(using)
         now = time()
         routes = [route for route in SyncRoute if client.limits.cooldown(route) <= now]
         if SyncRoute.MEMBER in routes:
             admit_reconciliation(state, window)
         job = select_job(using, routes)
-        if job is None:
+        if job and (
+            job.route == SyncRoute.REMOVE
+            or (job.route == SyncRoute.MEMBER and job.priority == SyncPriority.REVOKE)
+        ):
+            advance_job(client, job, using)
+            return True
+
+        creation_routes = {
+            route for route in CreationRoute if client.limits.cooldown(route) <= now
+        }
+        mapping = select_role_creation(using, creation_routes)
+        if mapping:
+            if mapping.draft_role_id or mapping.creation_probe_required:
+                advance_role_creation(client, mapping)
+                return True
+            claim = claim_creation(mapping)
+        elif job:
+            advance_job(client, job, using)
+            return True
+        else:
             return False
-        advance_job(client, job, using)
-        return True
+    submit_claimed_creation(client, using, claim)
+    return True

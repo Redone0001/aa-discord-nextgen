@@ -241,7 +241,7 @@ class BacklogTests(TestCase):
         account = self.member(300)
         queue_member(account.pk)
         self.client_bot.guild_member.side_effect = Timeout()
-        with patch("aa_discord_nextgen.dispatcher.DISCORD_TASKS_MAX_RETRIES", 1):
+        with patch("aa_discord_nextgen.backlog.DISCORD_TASKS_MAX_RETRIES", 1):
             self.assertTrue(dispatch_one(self.client_bot, window=50))
             self.assertFalse(dispatch_one(self.client_bot, window=50))
             self.assertEqual(PendingRoleSync.objects.get().attempts, 1)

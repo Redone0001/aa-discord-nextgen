@@ -18,6 +18,14 @@ def has_conflicting_link(user_id, discord_id, using):
     )
 
 
+def mapped_roles(using):
+    return (
+        DiscordRole.objects.using(using)
+        .exclude(role_id__isnull=True)
+        .exclude(role_id="")
+    )
+
+
 def role_entitlements(user_id, using, *, state_id=None):
     user_groups = (
         User.groups.through.objects.using(using)
@@ -30,7 +38,7 @@ def role_entitlements(user_id, using, *, state_id=None):
         )
     else:
         user_states = [state_id]
-    return DiscordRole.objects.using(using).annotate(
+    return mapped_roles(using).annotate(
         eligible=(
             Exists(
                 DiscordRole.groups.through.objects.filter(

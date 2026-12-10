@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
@@ -15,19 +17,31 @@ def validate_snowflake(value):
 
 
 class DiscordRole(models.Model):
-    name = models.CharField(max_length=100, help_text="Label for this mapping in Auth.")
+    name = models.CharField(
+        max_length=100,
+        help_text="Label in Auth and name for a new Discord role.",
+    )
     role_id = models.CharField(
         "Discord role ID",
         max_length=20,
         unique=True,
+        blank=True,
+        null=True,
         validators=[
             RegexValidator(r"\A[1-9][0-9]{0,19}\Z", "Enter a Discord role ID."),
             validate_snowflake,
         ],
-        help_text="Copy the ID of an existing role from the configured Discord server.",
+        help_text="Paste an existing role ID or leave it blank to create a role.",
     )
     groups = models.ManyToManyField("auth.Group", blank=True)
     states = models.ManyToManyField("authentication.State", blank=True)
+    creation_key = models.UUIDField(default=uuid4, editable=False)
+    draft_role_id = models.CharField(max_length=20, null=True, editable=False)
+    creation_probe_required = models.BooleanField(default=False, editable=False)
+    creation_ready_at = models.DateTimeField(default=timezone.now, editable=False)
+    creation_attempts = models.PositiveSmallIntegerField(default=0, editable=False)
+    creation_failed = models.BooleanField(default=False, editable=False)
+    creation_error = models.CharField(max_length=300, blank=True, editable=False)
 
     class Meta:
         ordering = ["name"]
@@ -35,11 +49,22 @@ class DiscordRole(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        if self.role_id == "":
+            self.role_id = None
+        super().save(*args, **kwargs)
+
 
 class SyncRoute(models.TextChoices):
     MEMBER = "member", "Read member"
     REMOVE = "remove", "Remove role"
     ADD = "add", "Add role"
+
+
+class CreationRoute(models.TextChoices):
+    CATALOG = "catalog", "Read guild roles"
+    CREATE = "create_role", "Create role"
+    RENAME = "rename_role", "Rename role"
 
 
 class SyncPriority(models.IntegerChoices):

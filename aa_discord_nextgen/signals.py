@@ -8,8 +8,8 @@ from allianceauth.services.modules.discord.models import DiscordUser
 from allianceauth.services.signals import m2m_changed_user_groups
 
 from .backlog import queue_member
-from .models import DiscordRole, SyncPriority
-from .policy import eligible_role_ids
+from .models import SyncPriority
+from .policy import eligible_role_ids, mapped_roles
 
 
 def refresh_changed_members(previous, mapping_ids, using):
@@ -56,7 +56,7 @@ def group_membership_changed(
         group_ids = pk_set
         if action == "pre_clear":
             group_ids = memberships.filter(user_id=instance.pk).values("group_id")
-    mappings = DiscordRole.objects.using(using).filter(groups__in=group_ids)
+    mappings = mapped_roles(using).filter(groups__in=group_ids)
     watch_members(user_ids, mappings, using)
 
 
@@ -83,7 +83,7 @@ def profile_state_changed(sender, instance, using, **kwargs):
         return
 
     mapping_ids = set(
-        DiscordRole.objects.using(using)
+        mapped_roles(using)
         .filter(states__in=[old_state_id, instance.state_id])
         .values_list("pk", flat=True)
     )
@@ -110,13 +110,13 @@ def group_deleted(sender, instance, using, **kwargs):
         .filter(group_id=instance.pk)
         .values("user_id")
     )
-    mappings = DiscordRole.objects.using(using).filter(groups=instance)
+    mappings = mapped_roles(using).filter(groups=instance)
     watch_members(user_ids, mappings, using)
 
 
 def state_deleted(sender, instance, using, **kwargs):
     user_ids = UserProfile.objects.using(using).filter(state=instance).values("user_id")
-    mappings = DiscordRole.objects.using(using).filter(states=instance)
+    mappings = mapped_roles(using).filter(states=instance)
     watch_members(user_ids, mappings, using)
 
 
@@ -139,7 +139,7 @@ def validate_group_services(sender, instance, action, reverse, pk_set, using, **
 def account_linked(sender, instance, created, using, raw, update_fields, **kwargs):
     if raw or not (created or "activated" in (update_fields or ())):
         return
-    if DiscordRole.objects.using(using).exists():
+    if mapped_roles(using).exists():
         # Cover eligibility changes made while the OAuth request was in flight.
         user_id = instance.pk
         transaction.on_commit(

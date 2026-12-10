@@ -13,9 +13,15 @@ from allianceauth.services.modules.discord.discord_client.exceptions import (
     DiscordTooManyRequestsError,
 )
 
-from .models import SyncRoute
+from .models import CreationRoute, SyncRoute
 
-ROUTES = {"get": SyncRoute.MEMBER, "put": SyncRoute.ADD, "delete": SyncRoute.REMOVE}
+ROUTES = {
+    "get": SyncRoute.MEMBER,
+    "put": SyncRoute.ADD,
+    "delete": SyncRoute.REMOVE,
+    "post": CreationRoute.CREATE,
+    "patch": CreationRoute.RENAME,
+}
 FALLBACK_DELAY = 5
 
 
@@ -105,6 +111,12 @@ class BacklogClient(DiscordClient):
     def _handle_new_api_backoff(self, response, uid):
         """The dispatcher handles 429 responses using their route and headers."""
 
+    def rename_guild_role(self, guild_id, role_id, name):
+        self._api_request(
+            "patch", f"guilds/{guild_id}/roles/{role_id}", data={"name": name}
+        )
+        self._invalidate_guild_roles_cache(guild_id)
+
     def _api_request(
         self, method, route, data=None, authorization=None, raise_for_status=True
     ):
@@ -115,7 +127,12 @@ class BacklogClient(DiscordClient):
             authorization=authorization,
             raise_for_status=False,
         )
-        global_delay = self.limits.observe(ROUTES[method], response)
+        bucket_route = (
+            CreationRoute.CATALOG
+            if method == "get" and route.endswith("/roles")
+            else ROUTES[method]
+        )
+        global_delay = self.limits.observe(bucket_route, response)
         if global_delay:
             self._redis_set_if_longer(
                 self._KEY_GLOBAL_BACKOFF_UNTIL,
