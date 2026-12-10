@@ -70,6 +70,7 @@ class CreationRoute(models.TextChoices):
 class SyncPriority(models.IntegerChoices):
     REVOKE = 0, "Access removal"
     CHANGE = 10, "Membership change"
+    BACKFILL = 15, "Mapping backfill"
     RECONCILE = 20, "Reconciliation"
 
 
@@ -99,6 +100,17 @@ class Reconciliation(models.Model):
 
     pending = models.BooleanField(default=False)
     last_account_id = models.PositiveBigIntegerField(default=0)
+
+
+class MappingBackfill(models.Model):
+    mapping = models.OneToOneField(
+        DiscordRole, on_delete=models.CASCADE, primary_key=True
+    )
+    all_sources = models.BooleanField(default=False)
+    group_ids = models.JSONField(default=list, blank=True)
+    state_ids = models.JSONField(default=list, blank=True)
+    last_account_id = models.PositiveBigIntegerField(default=0)
+    queued_at = models.DateTimeField(default=timezone.now)
 
 
 class MembershipAction(models.TextChoices):

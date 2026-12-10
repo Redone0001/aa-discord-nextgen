@@ -1,17 +1,25 @@
 from datetime import timedelta
 from random import uniform
 
+from django.contrib.auth.models import User
 from django.db import router, transaction
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
+from allianceauth.authentication.models import UserProfile
 from allianceauth.services.modules.discord.app_settings import (
     DISCORD_TASKS_MAX_RETRIES,
     DISCORD_TASKS_RETRY_PAUSE,
 )
 from allianceauth.services.modules.discord.models import DiscordUser
 
-from .models import PendingRoleSync, Reconciliation, SyncPriority, SyncRoute
+from .models import (
+    MappingBackfill,
+    PendingRoleSync,
+    Reconciliation,
+    SyncPriority,
+    SyncRoute,
+)
 
 RECONCILIATION_ID = 1
 DISCORD_QUEUE = "aa_discord"
@@ -57,7 +65,10 @@ def queue_member(user_id, priority=SyncPriority.CHANGE, *, using=None):
         )
         if created:
             return account_uid
-        if priority == SyncPriority.RECONCILE and not job.failed:
+        if priority >= SyncPriority.BACKFILL and not job.failed:
+            if priority < job.priority:
+                job.priority = priority
+                job.save(update_fields=["priority"])
             return account_uid
         if job.failed:
             job.queued_at = timezone.now()
@@ -93,22 +104,112 @@ def queue_account_queryset(accounts):
         queue_member(user_id, SyncPriority.RECONCILE, using=accounts.db)
 
 
-def admit_reconciliation(state, window):
-    if not state.pending:
+def request_mapping_backfill(mapping, *, group_ids=None, state_ids=None):
+    if not mapping.role_id:
         return
-    using = state._state.db
-    current = PendingRoleSync.objects.using(using).filter(failed=False).count()
-    available = window - current
-    if available <= 0:
+    all_sources = group_ids is None and state_ids is None
+    if not (all_sources or group_ids or state_ids):
         return
+
+    using = mapping._state.db or router.db_for_write(MappingBackfill)
+    with transaction.atomic(using=using):
+        job, _ = (
+            MappingBackfill.objects.using(using)
+            .select_for_update()
+            .get_or_create(mapping_id=mapping.pk)
+        )
+        job.all_sources = job.all_sources or all_sources
+        if job.all_sources:
+            job.group_ids = []
+            job.state_ids = []
+        else:
+            job.group_ids = sorted(set(job.group_ids).union(group_ids or ()))
+            job.state_ids = sorted(set(job.state_ids).union(state_ids or ()))
+        # A newly included source may contain accounts below the cursor.
+        job.last_account_id = 0
+        job.save(
+            update_fields=["all_sources", "group_ids", "state_ids", "last_account_id"]
+        )
+
+
+def backfill_accounts(job, using):
+    groups = job.mapping.groups.using(using)
+    states = job.mapping.states.using(using)
+    if not job.all_sources:
+        groups = groups.filter(pk__in=job.group_ids)
+        states = states.filter(pk__in=job.state_ids)
+    group_members = (
+        User.groups.through.objects.using(using)
+        .filter(group_id__in=groups.values("pk"))
+        .values("user_id")
+    )
+    state_members = (
+        UserProfile.objects.using(using)
+        .filter(state_id__in=states.values("pk"))
+        .values("user_id")
+    )
+    return DiscordUser.objects.using(using).filter(
+        Q(pk__in=group_members) | Q(pk__in=state_members)
+    )
+
+
+def queue_account_batch(accounts, last_account_id, available, priority):
     ids = list(
-        DiscordUser.objects.using(using)
-        .filter(pk__gt=state.last_account_id)
+        accounts.filter(pk__gt=last_account_id)
         .order_by("pk")
         .values_list("pk", flat=True)[:available]
     )
     for user_id in ids:
-        queue_member(user_id, SyncPriority.RECONCILE, using=using)
+        queue_member(user_id, priority, using=accounts.db)
+    return ids
+
+
+def available_slots(using, window):
+    active = PendingRoleSync.objects.using(using).filter(failed=False).count()
+    return window - active
+
+
+def admit_mapping_backfill(using, window):
+    job = (
+        MappingBackfill.objects.using(using)
+        .select_for_update()
+        .order_by("queued_at", "pk")
+        .first()
+    )
+    if job is None:
+        return
+    if not job.mapping.role_id:
+        job.delete()
+        return
+    available = available_slots(using, window)
+    if available <= 0:
+        return
+    ids = queue_account_batch(
+        backfill_accounts(job, using),
+        job.last_account_id,
+        available,
+        SyncPriority.BACKFILL,
+    )
+    if len(ids) < available:
+        job.delete()
+    else:
+        job.last_account_id = ids[-1]
+        job.save(update_fields=["last_account_id"])
+
+
+def admit_reconciliation(state, window):
+    if not state.pending:
+        return
+    using = state._state.db
+    available = available_slots(using, window)
+    if available <= 0:
+        return
+    ids = queue_account_batch(
+        DiscordUser.objects.using(using),
+        state.last_account_id,
+        available,
+        SyncPriority.RECONCILE,
+    )
     if ids:
         state.last_account_id = ids[-1]
     if len(ids) < available:

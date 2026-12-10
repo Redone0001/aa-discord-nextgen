@@ -12,7 +12,12 @@ from allianceauth.services.modules.discord.discord_client.exceptions import (
 )
 from allianceauth.services.modules.discord.discord_client.models import Role
 
-from aa_discord_nextgen.models import DiscordRole, PendingRoleSync, Reconciliation
+from aa_discord_nextgen.models import (
+    DiscordRole,
+    MappingBackfill,
+    PendingRoleSync,
+    Reconciliation,
+)
 
 
 class RoleImportTests(TestCase):
@@ -56,6 +61,7 @@ class RoleImportTests(TestCase):
         self.assertFalse(DiscordRole.objects.filter(role_id="203").exists())
         self.assertFalse(PendingRoleSync.objects.exists())
         self.assertFalse(Reconciliation.objects.exists())
+        self.assertFalse(MappingBackfill.objects.exists())
 
     def test_dry_run_shows_sources_and_leaves_mappings_untouched(self):
         Group.objects.create(name="Fleet")

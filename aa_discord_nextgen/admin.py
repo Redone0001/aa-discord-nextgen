@@ -15,7 +15,7 @@ from django.db.models import (
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
-from .backlog import dispatch_priority, request_reconciliation
+from .backlog import dispatch_priority, request_mapping_backfill, request_reconciliation
 from .models import (
     DiscordRole,
     PendingRoleSync,
@@ -46,7 +46,7 @@ class DiscordRoleAdmin(admin.ModelAdmin):
     list_display = ("name", "role_id", "role_creation_status")
     search_fields = ("name", "role_id")
     filter_horizontal = ("groups", "states")
-    actions = ("reconcile_roles", "retry_role_creation")
+    actions = ("sync_mapping_members", "reconcile_roles", "retry_role_creation")
 
     def get_readonly_fields(self, request, obj=None):
         if obj is None:
@@ -70,6 +70,33 @@ class DiscordRoleAdmin(admin.ModelAdmin):
             )
         obj.save(using=using, update_fields=["name", "role_id"])
 
+    def save_related(self, request, form, formsets, change):
+        mapping = form.instance
+        all_sources = not change or "role_id" in form.changed_data
+        previous = {}
+        if mapping.role_id and not all_sources:
+            for field in ("groups", "states"):
+                if field in form.changed_data:
+                    previous[field] = set(
+                        getattr(mapping, field).values_list("pk", flat=True)
+                    )
+
+        super().save_related(request, form, formsets, change)
+        if not mapping.role_id:
+            return
+        if all_sources:
+            request_mapping_backfill(mapping)
+            return
+        added = {
+            field: set(getattr(mapping, field).values_list("pk", flat=True)) - old_ids
+            for field, old_ids in previous.items()
+        }
+        request_mapping_backfill(
+            mapping,
+            group_ids=added.get("groups", ()),
+            state_ids=added.get("states", ()),
+        )
+
     @admin.display(description="Role status")
     def role_creation_status(self, obj):
         if obj.role_id:
@@ -79,6 +106,19 @@ class DiscordRoleAdmin(admin.ModelAdmin):
         if obj.draft_role_id:
             return "Naming Discord role"
         return "Queued for creation"
+
+    @admin.action(
+        description="Sync members of selected role mappings", permissions=["change"]
+    )
+    def sync_mapping_members(self, request, queryset):
+        ready = queryset.exclude(role_id__isnull=True).exclude(role_id="")
+        count = 0
+        for mapping in ready.iterator():
+            request_mapping_backfill(mapping)
+            count += 1
+        self.message_user(
+            request, f"Queued member sync for {count} role mappings.", messages.SUCCESS
+        )
 
     @admin.action(
         description="Reconcile all mapped roles for linked users",

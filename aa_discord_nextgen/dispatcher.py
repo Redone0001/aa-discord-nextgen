@@ -14,6 +14,7 @@ from allianceauth.services.modules.discord.discord_client import DiscordApiBacko
 
 from .backlog import (
     RECONCILIATION_ID,
+    admit_mapping_backfill,
     admit_reconciliation,
     dispatch_priority,
     retry_delay,
@@ -245,6 +246,7 @@ def dispatch_one(client, window):
         now = time()
         routes = [route for route in SyncRoute if client.limits.cooldown(route) <= now]
         if SyncRoute.MEMBER in routes:
+            admit_mapping_backfill(using, window)
             admit_reconciliation(state, window)
         job = select_job(using, routes)
         if job and (

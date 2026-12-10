@@ -16,7 +16,7 @@ from allianceauth.services.modules.discord.discord_client.app_settings import (
 )
 from allianceauth.services.modules.discord.discord_client import DiscordApiBackoff
 
-from .backlog import retry_delay
+from .backlog import request_mapping_backfill, retry_delay
 from .models import CreationRoute, DiscordRole
 from .sync import RoleUpdateFailed
 
@@ -142,6 +142,8 @@ def finish_role_creation(client, mapping):
                 creation_attempts=0,
                 creation_error="",
             )
+            mapping.role_id = draft_id
+            request_mapping_backfill(mapping)
     except IntegrityError:
         if not already_mapped.exists():
             raise
