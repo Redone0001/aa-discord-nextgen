@@ -41,22 +41,24 @@ def queue_member(user_id, priority=SyncPriority.CHANGE, *, using=None):
     using = using or router.db_for_write(PendingRoleSync)
     with transaction.atomic(using=using):
         # Lock parent rows so two producers can safely create the same work item.
-        if not (
+        account_uid = (
             DiscordUser.objects.using(using)
             .select_for_update()
             .filter(pk=user_id)
-            .exists()
-        ):
-            return
+            .values_list("uid", flat=True)
+            .first()
+        )
+        if account_uid is None:
+            return None
         job, created = (
             PendingRoleSync.objects.using(using)
             .select_for_update()
             .get_or_create(account_id=user_id, defaults={"priority": priority})
         )
         if created:
-            return
+            return account_uid
         if priority == SyncPriority.RECONCILE and not job.failed:
-            return
+            return account_uid
         if job.failed:
             job.queued_at = timezone.now()
         job.priority = priority if job.failed else min(job.priority, priority)
@@ -68,6 +70,7 @@ def queue_member(user_id, priority=SyncPriority.CHANGE, *, using=None):
         job.failed = False
         job.last_error = ""
         job.save(using=using)
+        return account_uid
 
 
 def queue_linked_member(account, state_name=None):

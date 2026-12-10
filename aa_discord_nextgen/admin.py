@@ -3,12 +3,26 @@ from datetime import datetime, timezone as datetime_timezone
 from django import forms
 from django.contrib import admin, messages
 from django.db import router
-from django.db.models import Case, DateTimeField, Value, When
+from django.db.models import (
+    Case,
+    DateTimeField,
+    DurationField,
+    ExpressionWrapper,
+    F,
+    Value,
+    When,
+)
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from .backlog import dispatch_priority, request_reconciliation
-from .models import DiscordRole, PendingRoleSync, SyncPriority, SyncRoute
+from .models import (
+    DiscordRole,
+    PendingRoleSync,
+    RoleSyncHistory,
+    SyncPriority,
+    SyncRoute,
+)
 from .transport import RouteLimits
 
 
@@ -154,6 +168,69 @@ class PendingRoleSyncAdmin(admin.ModelAdmin):
 
     def has_prioritize_permission(self, request):
         return request.user.has_perm("aa_discord_nextgen.change_pendingrolesync")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(RoleSyncHistory)
+class RoleSyncHistoryAdmin(admin.ModelAdmin):
+    list_display = (
+        "username",
+        "group_name",
+        "action",
+        "role_name",
+        "auth_change_time",
+        "discord_update_time",
+        "elapsed",
+        "outcome",
+        "detail",
+    )
+    list_filter = ("action", "outcome")
+    search_fields = ("username", "group_name", "role_name", "discord_uid", "role_id")
+    date_hierarchy = "auth_changed_at"
+    show_full_result_count = False
+    actions = None
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                sync_elapsed=ExpressionWrapper(
+                    F("discord_updated_at") - F("auth_changed_at"),
+                    output_field=DurationField(),
+                )
+            )
+        )
+
+    @staticmethod
+    def format_timestamp(value):
+        if value is None:
+            return None
+        if timezone.is_aware(value):
+            value = timezone.localtime(value)
+        return value.isoformat(sep=" ", timespec="milliseconds")
+
+    @admin.display(description="Auth group changed", ordering="auth_changed_at")
+    def auth_change_time(self, obj):
+        return self.format_timestamp(obj.auth_changed_at)
+
+    @admin.display(description="Discord updated", ordering="discord_updated_at")
+    def discord_update_time(self, obj):
+        return self.format_timestamp(obj.discord_updated_at)
+
+    @admin.display(description="Time to Discord update", ordering="sync_elapsed")
+    def elapsed(self, obj):
+        if obj.sync_elapsed is None:
+            return None
+        return f"{obj.sync_elapsed.total_seconds():.2f} s"
 
     def has_add_permission(self, request):
         return False

@@ -99,3 +99,45 @@ class Reconciliation(models.Model):
 
     pending = models.BooleanField(default=False)
     last_account_id = models.PositiveBigIntegerField(default=0)
+
+
+class MembershipAction(models.TextChoices):
+    ADD = "add", "Added to group"
+    REMOVE = "remove", "Removed from group"
+
+
+class SyncOutcome(models.TextChoices):
+    PENDING = "pending", "Pending"
+    UPDATED = "updated", "Discord updated"
+    ALREADY_CURRENT = "current", "Discord already matched"
+    NO_CHANGE = "no_change", "Role eligibility unchanged"
+    UNLINKED = "unlinked", "Discord account not linked"
+    SUPERSEDED = "superseded", "Superseded"
+    FAILED = "failed", "Failed"
+
+
+class RoleSyncHistory(models.Model):
+    auth_user_id = models.PositiveBigIntegerField()
+    username = models.CharField(max_length=150)
+    discord_uid = models.CharField(max_length=20, blank=True)
+    group_name = models.CharField(max_length=150)
+    role_id = models.CharField(max_length=20)
+    role_name = models.CharField(max_length=100)
+    action = models.CharField(max_length=6, choices=MembershipAction)
+    outcome = models.CharField(
+        max_length=10, choices=SyncOutcome, default=SyncOutcome.PENDING
+    )
+    auth_changed_at = models.DateTimeField(db_index=True)
+    completed_at = models.DateTimeField(null=True)
+    discord_updated_at = models.DateTimeField(null=True)
+    detail = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["-auth_changed_at", "-pk"]
+        verbose_name = "sync history entry"
+        verbose_name_plural = "sync history"
+        default_permissions = ("view",)
+        indexes = [models.Index(fields=["auth_user_id", "outcome", "discord_uid"])]
+
+    def __str__(self):
+        return f"{self.username} / {self.group_name} / {self.role_name}"

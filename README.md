@@ -11,7 +11,7 @@ This release supports **Alliance Auth 5.x**. Use the Python version required by 
 1. Activate the existing Auth virtual environment and change to the directory containing `manage.py`. Install the wheel from GitHub Releases.
 
    ```sh
-   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.4.0/aa_discord_nextgen-0.4.0-py3-none-any.whl'
+   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.5.0/aa_discord_nextgen-0.5.0-py3-none-any.whl'
    ```
 
 2. Keep the built-in Discord app enabled and append the add-on in your Auth project's `settings/local.py`.
@@ -32,7 +32,7 @@ This release supports **Alliance Auth 5.x**. Use the Python version required by 
 1. Use the Alliance Auth custom image build and add this line to `conf/requirements.txt`.
 
    ```text
-   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.4.0/aa_discord_nextgen-0.4.0-py3-none-any.whl
+   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.5.0/aa_discord_nextgen-0.5.0-py3-none-any.whl
    ```
 
 2. Append `INSTALLED_APPS += ["aa_discord_nextgen"]` in the mounted Auth settings file, typically `conf/local.py`.
@@ -117,6 +117,12 @@ When upgrading an existing deployment to v0.4.0, run migrations and restart the 
 - New and existing users still use the built-in Discord service page. Rejoining an existing Discord membership queues role updates on the role worker. Losing the `discord.access_discord` permission can still cause Alliance Auth to remove the user from the server.
 
 The explicit Celery tasks `discord.update_groups`, `discord.update_groups_bulk`, and `discord.update_all_groups` use the same role mappings.
+
+## Sync history
+
+Open **Discord Role Sync → Sync history** in Django admin. A new mapped group membership change records the Auth user, group, affected role, and the time Auth saved the change. When the worker confirms a role write, the row shows when Discord confirmed it and the elapsed time. The history also shows when Discord already matched, another group or state kept the role, the user had no link, a later change superseded the work, or an error stopped the sync.
+
+History recording starts after upgrading, applying migrations, and restarting Auth and the dedicated role worker. Staff can view it with the `aa_discord_nextgen.view_rolesynchistory` permission.
 
 To remove the add-on, stop the role worker, remove the add-on from `INSTALLED_APPS`, and restart the Auth web and Celery processes. Alliance Auth will resume its default Discord group and state sync on subsequent updates.
 

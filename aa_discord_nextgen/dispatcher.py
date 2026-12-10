@@ -18,11 +18,19 @@ from .backlog import (
     dispatch_priority,
     retry_delay,
 )
+from .history import (
+    complete_history,
+    complete_matching_history,
+    pending_history,
+    supersede_changed_history,
+)
 from .models import (
     CreationRoute,
     DiscordRole,
+    MembershipAction,
     PendingRoleSync,
     Reconciliation,
+    SyncOutcome,
     SyncPriority,
     SyncRoute,
 )
@@ -123,12 +131,15 @@ def send_step(client, job, discord_id, role_id):
 
 
 def advance_job(client, job, using):
-    if has_conflicting_link(job.account_id, job.account.uid, using):
+    discord_uid = job.account.uid
+    history = pending_history(job.account_id, using, discord_uid=discord_uid)
+    if has_conflicting_link(job.account_id, discord_uid, using):
         fail(
             job,
             ValueError("This Discord account is linked to multiple Auth users."),
             None,
         )
+        complete_history(history, SyncOutcome.FAILED, detail=job.last_error)
         job.save(update_fields=["failed", "last_error"])
         return
     managed, desired = member_policy(job.pk, using)
@@ -136,18 +147,24 @@ def advance_job(client, job, using):
     managed.discard(guild_id)
     desired.discard(guild_id)
     if not managed:
+        supersede_changed_history(history, managed, desired)
         job.delete()
         return
     if not job.account.user.has_perm("discord.access_discord"):
         desired.clear()
+    supersede_changed_history(history, managed, desired)
     role_id = None
     if job.route != SyncRoute.MEMBER:
         route, role_id = next_write(job, managed, desired)
         if route != job.route:
+            complete_matching_history(history, job.observed_roles)
             save_next_step(job, managed, desired)
             return
     try:
-        if not send_step(client, job, job.account.uid, role_id):
+        if not send_step(client, job, discord_uid, role_id):
+            complete_history(
+                history, SyncOutcome.FAILED, detail="Discord member could not be found."
+            )
             job.delete()
             return
     except DiscordApiBackoff as error:
@@ -164,9 +181,28 @@ def advance_job(client, job, using):
         if defer_transient(job):
             return
         fail(job, error, role_id)
+    else:
+        if job.route == SyncRoute.MEMBER:
+            complete_matching_history(history, job.observed_roles)
+        else:
+            action = (
+                MembershipAction.ADD
+                if job.route == SyncRoute.ADD
+                else MembershipAction.REMOVE
+            )
+            complete_history(
+                history.filter(role_id=str(role_id), action=action), SyncOutcome.UPDATED
+            )
+        save_next_step(job, managed, desired)
+        return
+
     if job.failed:
+        complete_history(history, SyncOutcome.FAILED, detail=job.last_error)
         job.save(update_fields=["failed", "last_error"])
         return
+    complete_history(
+        history.filter(role_id=str(role_id)), SyncOutcome.FAILED, detail=job.last_error
+    )
     save_next_step(job, managed, desired)
 
 
