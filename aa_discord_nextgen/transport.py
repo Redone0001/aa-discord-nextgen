@@ -46,7 +46,7 @@ def rate_limit_response(response):
 
 
 def correct_native_backoff(client, response, uid):
-    # Alliance Auth 5.7.1 expects milliseconds internally.
+    # Alliance Auth 5.x expects milliseconds internally.
     delay, _ = rate_limit_response(response)
     duration = ceil(delay * 1000)
     client._redis_set_if_longer(

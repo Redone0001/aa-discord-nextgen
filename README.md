@@ -4,14 +4,14 @@ This add-on keeps Alliance Auth's built-in Discord OAuth and lets admins choose 
 
 ## Install
 
-This release targets **Alliance Auth 5.7.1** and Python 3.12–3.14. Start with a working built-in Discord service. The add-on uses its existing guild configuration, bot credentials, and OAuth callback. Check compatibility before upgrading Alliance Auth.
+This release supports **Alliance Auth 5.x**. Use the Python version required by your installed Alliance Auth release. Start with a working built-in Discord service. The add-on uses its existing guild configuration, bot credentials, and OAuth callback.
 
 ### Virtual environment
 
 1. Activate the existing Auth virtual environment and change to the directory containing `manage.py`. Install the wheel from GitHub Releases.
 
    ```sh
-   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.0/aa_discord_nextgen-0.2.0-py3-none-any.whl'
+   python -m pip install 'https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.1/aa_discord_nextgen-0.2.1-py3-none-any.whl'
    ```
 
 2. Keep the built-in Discord app enabled and append the add-on in your Auth project's `settings/local.py`.
@@ -32,7 +32,7 @@ This release targets **Alliance Auth 5.7.1** and Python 3.12–3.14. Start with 
 1. Use the Alliance Auth custom image build and add this line to `conf/requirements.txt`.
 
    ```text
-   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.0/aa_discord_nextgen-0.2.0-py3-none-any.whl
+   aa-discord-nextgen @ https://github.com/Redone0001/aa-discord-nextgen/releases/download/v0.2.1/aa_discord_nextgen-0.2.1-py3-none-any.whl
    ```
 
 2. Append `INSTALLED_APPS += ["aa_discord_nextgen"]` in the mounted Auth settings file, typically `conf/local.py`.
@@ -98,6 +98,7 @@ Grant mapping permissions only to admins trusted to control Discord access. If y
 - The worker takes the highest-priority ready job from an available route. Access removals run first, then regular membership changes, then full reconciliation. It rechecks current Auth eligibility and updates only the mapped roles that differ.
 - Discord routes that share a bucket pause together. Independent routes stay eligible for work, and a global limit pauses all routes. The worker honors Discord's `Retry-After` in seconds and keeps the job's progress across a rate-limit pause.
 - In **Discord Role Sync → Pending role syncs**, you can see effective priority, the next route, when it is ready, and any failure. The **Prioritize selected reconciliation work** action moves selected background work ahead of other reconciliations while access removals retain first priority. Network and server errors use bounded backoff with jitter. Permission errors surface immediately. After resolving a failure, reconcile the linked member or run full reconciliation again.
+- Older Auth releases can contain a Discord account linked to multiple Auth users. The backlog reports that conflict as a failure. Resolve the duplicate links in Auth before reconciling those users.
 - New and existing users still use the built-in Discord service page. Rejoining an existing Discord membership queues role updates on the role worker. Losing the `discord.access_discord` permission can still cause Alliance Auth to remove the user from the server.
 
 The explicit Celery tasks `discord.update_groups`, `discord.update_groups_bulk`, and `discord.update_all_groups` use the same role mappings.

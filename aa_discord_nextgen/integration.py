@@ -13,7 +13,7 @@ from allianceauth.services.modules.discord.discord_client.models import GuildMem
 from allianceauth.services.modules.discord.models import DiscordUser
 
 from .backlog import queue_account_queryset, queue_linked_member, request_reconciliation
-from .policy import member_policy
+from .policy import has_conflicting_link, member_policy
 from .sync import assignable_roles
 from .transport import correct_native_backoff
 
@@ -26,6 +26,10 @@ class LinkClient:
 
     def calculate_roles(self, user, discord_uid):
         using = router.db_for_write(DiscordUser, instance=user)
+        if has_conflicting_link(user.pk, discord_uid, using):
+            raise ConnectionError(
+                "This Discord account is already linked to another Auth user."
+            )
         self.member = self.client.guild_member(DISCORD_GUILD_ID, discord_uid)
         if self.member is not None:
             # The link's post-save hook queues role work for existing members.
@@ -56,7 +60,7 @@ class LinkClient:
         return True
 
     def update_nickname(self, guild_id, user_id, nick):
-        # Auth 5.7.1's helper only recognizes 204. Discord returns 200 for this PATCH.
+        # The built-in helper expects 204. Discord returns 200 for this PATCH.
         response = self.client._api_request(
             method="patch",
             route=f"guilds/{guild_id}/members/{user_id}",
@@ -90,10 +94,8 @@ def queue_all_roles(self):
 
 
 def install():
-    if version("allianceauth") != "5.7.1":
-        raise ImproperlyConfigured(
-            "Discord Role Sync requires Alliance Auth 5.7.1 for its Discord integration."
-        )
+    if version("allianceauth").split(".", 1)[0] != "5":
+        raise ImproperlyConfigured("Discord Role Sync requires Alliance Auth 5.x.")
 
     # Keep OAuth, account records, access validation and explicit bulk tasks in Auth.
     managers.create_bot_client = LinkClient

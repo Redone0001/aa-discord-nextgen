@@ -78,6 +78,18 @@ class BacklogTests(TestCase):
         self.assertEqual(PendingRoleSync.objects.count(), 1)
         self.assertEqual(PendingRoleSync.objects.get().priority, SyncPriority.REVOKE)
 
+    def test_legacy_conflicting_links_do_not_manage_discord_roles(self):
+        if DiscordUser._meta.get_field("uid").unique:
+            self.skipTest("This release enforces unique Discord accounts.")
+        first = self.member(300)
+        other_user = User.objects.create_user(username="other-pilot")
+        DiscordUser.objects.create(user_id=other_user.pk, uid=300)
+        queue_member(first.pk)
+        with self.assertLogs("aa_discord_nextgen.dispatcher", level="ERROR"):
+            self.assertTrue(dispatch_one(self.client_bot, window=50))
+        self.client_bot.guild_member.assert_not_called()
+        self.assertTrue(PendingRoleSync.objects.get().failed)
+
     def test_bulk_stages_stay_within_window(self):
         for uid in range(300, 306):
             self.member(uid)

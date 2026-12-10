@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("aa_discord_nextgen", "0001_initial"),
-        ("discord", "0006_discorduser_uid_unique"),
+        ("discord", "0004_v5squash"),
     ]
 
     operations = [

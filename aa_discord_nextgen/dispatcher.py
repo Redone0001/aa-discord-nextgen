@@ -20,7 +20,7 @@ from allianceauth.services.modules.discord.discord_client import DiscordApiBacko
 
 from .backlog import RECONCILIATION_ID, admit_reconciliation, dispatch_priority
 from .models import PendingRoleSync, Reconciliation, SyncRoute
-from .policy import member_policy
+from .policy import has_conflicting_link, member_policy
 from .sync import RoleUpdateFailed
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,14 @@ def send_step(client, job, discord_id, role_id):
 
 
 def advance_job(client, job, using):
+    if has_conflicting_link(job.account_id, job.account.uid, using):
+        fail(
+            job,
+            ValueError("This Discord account is linked to multiple Auth users."),
+            None,
+        )
+        job.save(update_fields=["failed", "last_error"])
+        return
     managed, desired = member_policy(job.pk, using)
     guild_id = int(DISCORD_GUILD_ID)
     managed.discard(guild_id)

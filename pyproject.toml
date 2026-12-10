@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aa-discord-nextgen"
-version = "0.2.0"
+version = "0.2.1"
 description = "Selective role sync for the built-in Alliance Auth Discord service"
 readme = "README.md"
-requires-python = ">=3.12,<3.15"
-dependencies = ["allianceauth==5.7.1"]
+requires-python = ">=3.10"
+dependencies = ["allianceauth>=5,<6"]
 
 [project.urls]
 Repository = "https://github.com/Redone0001/aa-discord-nextgen"

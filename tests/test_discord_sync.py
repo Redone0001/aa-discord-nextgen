@@ -207,7 +207,7 @@ class DiscordSyncTests(TestCase):
 
     def oauth_callback(self, bot):
         self.user.profile.main_character = EveCharacter.objects.create(
-            character_id=1234, character_name="Pilot"
+            character_id=1234, character_name="Pilot", corporation_id=1000002
         )
         self.user.profile.save(update_fields=["main_character"])
         self.client.force_login(self.user)
@@ -239,6 +239,16 @@ class DiscordSyncTests(TestCase):
             "100", 300, "token", role_ids=[200], nick=None
         )
         self.assertEqual(DiscordUser.objects.get(pk=self.user.pk).uid, 300)
+
+    def test_builtin_callback_rejects_an_account_linked_to_another_auth_user(self):
+        self.account.delete()
+        other_user = User.objects.create_user(username="other-pilot")
+        DiscordUser.objects.create(user_id=other_user.pk, uid=300)
+        bot = self.bot()
+        self.oauth_callback(bot)
+        bot.guild_member.assert_not_called()
+        self.assertFalse(DiscordUser.objects.filter(pk=self.user.pk).exists())
+        self.assertEqual(DiscordUser.objects.get(uid=300).user_id, other_user.pk)
 
     def test_builtin_callback_for_existing_member_can_clear_the_last_role(self):
         self.account.delete()

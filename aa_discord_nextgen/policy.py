@@ -2,8 +2,20 @@ from django.contrib.auth.models import User
 from django.db.models import Exists, OuterRef
 
 from allianceauth.authentication.models import UserProfile
+from allianceauth.services.modules.discord.models import DiscordUser
 
 from .models import DiscordRole
+
+
+def has_conflicting_link(user_id, discord_id, using):
+    if DiscordUser._meta.get_field("uid").unique:
+        return False
+    return (
+        DiscordUser.objects.using(using)
+        .filter(uid=discord_id)
+        .exclude(user_id=user_id)
+        .exists()
+    )
 
 
 def role_entitlements(user_id, using, *, state_id=None):

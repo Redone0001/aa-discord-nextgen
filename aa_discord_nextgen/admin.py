@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime, timezone as datetime_timezone
 
 from django.contrib import admin, messages
 from django.db.models import Case, DateTimeField, Value, When
@@ -47,7 +47,10 @@ class PendingRoleSyncAdmin(admin.ModelAdmin):
         limits = RouteLimits()
         now = timezone.now()
         route_times = [
-            When(route=route, then=Value(datetime.fromtimestamp(deadline, tz=UTC)))
+            When(
+                route=route,
+                then=Value(datetime.fromtimestamp(deadline, tz=datetime_timezone.utc)),
+            )
             for route in SyncRoute
             if (deadline := limits.cooldown(route)) > now.timestamp()
         ]

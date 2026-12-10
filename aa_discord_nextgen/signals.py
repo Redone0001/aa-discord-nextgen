@@ -121,7 +121,7 @@ def state_deleted(sender, instance, using, **kwargs):
 
 
 def validate_group_services(sender, instance, action, reverse, pk_set, using, **kwargs):
-    # Reverse clear supplies no pk_set. Capture it before deletion for Auth 5.7.1.
+    # Reverse clear supplies no pk_set. Capture it before deletion for Auth.
     if reverse and action == "post_clear":
         return
     if reverse and action == "pre_clear":
