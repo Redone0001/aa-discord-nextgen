@@ -1,0 +1,99 @@
+from datetime import UTC, datetime
+
+from django.contrib import admin, messages
+from django.db.models import Case, DateTimeField, Value, When
+from django.db.models.functions import Greatest
+from django.utils import timezone
+
+from .backlog import dispatch_priority, request_reconciliation
+from .models import DiscordRole, PendingRoleSync, SyncPriority, SyncRoute
+from .transport import RouteLimits
+
+
+@admin.register(DiscordRole)
+class DiscordRoleAdmin(admin.ModelAdmin):
+    list_display = ("name", "role_id")
+    search_fields = ("name", "role_id")
+    filter_horizontal = ("groups", "states")
+    actions = ("reconcile_roles",)
+
+    @admin.action(
+        description="Reconcile all mapped roles for linked users",
+        permissions=["change"],
+    )
+    def reconcile_roles(self, request, queryset):
+        request_reconciliation()
+        self.message_user(
+            request, "Discord role reconciliation queued.", messages.SUCCESS
+        )
+
+
+@admin.register(PendingRoleSync)
+class PendingRoleSyncAdmin(admin.ModelAdmin):
+    list_display = (
+        "account",
+        "next_priority",
+        "route",
+        "failed",
+        "next_attempt",
+        "last_error",
+    )
+    list_filter = ("route", "failed")
+    list_select_related = ("account", "account__user")
+    search_fields = ("account__user__username",)
+    actions = ("prioritize",)
+
+    def get_queryset(self, request):
+        limits = RouteLimits()
+        now = timezone.now()
+        route_times = [
+            When(route=route, then=Value(datetime.fromtimestamp(deadline, tz=UTC)))
+            for route in SyncRoute
+            if (deadline := limits.cooldown(route)) > now.timestamp()
+        ]
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                effective_priority=dispatch_priority(),
+                effective_ready_at=Greatest(
+                    "ready_at",
+                    Case(
+                        *route_times, default=Value(now), output_field=DateTimeField()
+                    ),
+                ),
+            )
+            .order_by("failed", "effective_priority", "queued_at")
+        )
+
+    @admin.display(description="Priority", ordering="effective_priority")
+    def next_priority(self, obj):
+        return SyncPriority(obj.effective_priority).label
+
+    @admin.display(description="Ready at", ordering="effective_ready_at")
+    def next_attempt(self, obj):
+        return None if obj.failed else obj.effective_ready_at
+
+    @admin.action(
+        description="Prioritize selected reconciliation work",
+        permissions=["prioritize"],
+    )
+    def prioritize(self, request, queryset):
+        updated = queryset.filter(failed=False, priority=SyncPriority.RECONCILE).update(
+            priority=SyncPriority.CHANGE
+        )
+        self.message_user(
+            request, f"Prioritized {updated} pending role syncs.", messages.SUCCESS
+        )
+
+    def has_prioritize_permission(self, request):
+        return request.user.has_perm("aa_discord_nextgen.change_pendingrolesync")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
